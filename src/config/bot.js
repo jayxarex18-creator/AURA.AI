@@ -24,7 +24,7 @@ export const botConfig = {
     activities: [
       {
         name: "AURA.AI", // required by Discord API, not shown in the client
-        state: "/help,https://discord.gg/SEvYr8t8p",     // this is what people actually see
+        state: "ᴀᴜʀᴀ ᴏɴ ᴛᴏᴘ🥀",     // this is what people actually see
         type: 4,               // Custom
       },
     ],
