@@ -160,6 +160,7 @@ function isDuplicateTrack(player, track) {
 
 export async function joinVoiceChannel(client, interaction) {
     assertRiffyAvailable(client);
+    assertLavalinkNodeAvailable(client);
     assertInVoice(interaction.member);
 
     const guildId = interaction.guild.id;
