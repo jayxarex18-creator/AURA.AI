@@ -44,6 +44,13 @@ export default {
       const deleted = await channel.bulkDelete(fetched, true);
       const deletedCount = deleted.size;
 
+      if (deletedCount === 0) {
+        return await InteractionHelper.safeEditReply(interaction, {
+          embeds: [createEmbed({ title: 'Nothing deleted', description: 'No messages younger than 14 days were found to delete.', color: 'warning' })],
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
       await logEvent({
         client,
         guild: interaction.guild,
@@ -78,7 +85,13 @@ export default {
       }, 3000);
     } catch (error) {
       logger.error('Purge command error:', error);
-      await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'An unexpected error occurred during message deletion. Note: Messages older than 14 days cannot be bulk deleted.' });
+      let message = 'An unexpected error occurred during message deletion. Note: Messages older than 14 days cannot be bulk deleted.';
+      if (error?.code === 50013 || error?.code === 50001) {
+        message = 'I am missing permissions in this channel. Give me View Channel, Read Message History and Manage Messages here.';
+      } else if (error?.code === 50034) {
+        message = 'Those messages are older than 14 days and cannot be bulk deleted.';
+      }
+      await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message });
     }
   }
 };
