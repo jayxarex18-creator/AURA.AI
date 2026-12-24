@@ -1,6 +1,7 @@
 import { Events } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { getGuildConfig, setGuildConfig } from '../services/config/guildConfig.js';
+import { applyBotNickname } from '../utils/botNickname.js';
 
 export default {
   name: Events.GuildCreate,
@@ -12,6 +13,8 @@ export default {
         guildName: guild.name,
         memberCount: guild.memberCount,
       });
+
+      await applyBotNickname(guild);
 
       const config = await getGuildConfig(client, guild.id);
       await setGuildConfig(client, guild.id, config);
