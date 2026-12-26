@@ -1,6 +1,6 @@
 import { logger } from './logger.js';
 
-export const BOT_NICKNAME = 'ᴀᴜʀᴀ.ᴀɪ';
+export const BOT_NICKNAME = '𝙰𝚄𝚁𝙰.𝙰𝙸';
 
 // Keeps the bot's server nickname in the styled font. A server that denies
 // "Change Nickname" is logged and skipped.
