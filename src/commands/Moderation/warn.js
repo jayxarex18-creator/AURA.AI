@@ -69,7 +69,7 @@ export default {
             );
         }
 
-        if (isWarningExempt(target.id)) {
+        if (isWarningExempt(target.id, interaction.guild)) {
             throw new TitanBotError(
                 'Target is exempt from warnings',
                 ErrorTypes.USER_INPUT,

@@ -72,7 +72,7 @@ export default {
 
 async function handleAbuse(message, client) {
   try {
-    if (isWarningExempt(message.author.id)) return;
+    if (isWarningExempt(message.author.id, message.guild)) return;
     let text = message.content;
     const guildConfig = await getGuildConfig(client, message.guild.id);
     const parsed = parsePrefixCommand(text, guildConfig?.prefix || getCommandPrefix());
