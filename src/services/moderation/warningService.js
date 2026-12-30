@@ -4,6 +4,11 @@ import { db, getFromDb, setInDb, getWarningsKey, getWarningsPrefix } from '../..
 import { logger } from '../../utils/logger.js';
 import { createError, ErrorTypes, wrapServiceClassMethods } from '../../utils/errorHandler.js';
 
+// These users are never warned, automatically or with the warn command.
+const WARNING_EXEMPT_USER_IDS = new Set(['1493673195713335529']);
+
+export const isWarningExempt = (userId) => WARNING_EXEMPT_USER_IDS.has(userId);
+
 class WarningService {
 
   static async addWarning({

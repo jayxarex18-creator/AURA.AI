@@ -2,7 +2,7 @@ import { SlashCommandBuilder, PermissionFlagsBits, PermissionsBitField, ChannelT
 import { createEmbed, errorEmbed, successEmbed, infoEmbed, warningEmbed } from '../../utils/embeds.js';
 import { logModerationAction } from '../../utils/moderation.js';
 import { logger } from '../../utils/logger.js';
-import { WarningService } from '../../services/moderation/warningService.js';
+import { WarningService, isWarningExempt } from '../../services/moderation/warningService.js';
 import { ModerationService } from '../../services/moderation/moderationService.js';
 import { applyWarningTimeout } from '../../services/moderation/warningTimeout.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
@@ -66,6 +66,14 @@ export default {
                 "Target not found",
                 ErrorTypes.USER_INPUT,
                 "The target user is not currently in this server."
+            );
+        }
+
+        if (isWarningExempt(target.id)) {
+            throw new TitanBotError(
+                'Target is exempt from warnings',
+                ErrorTypes.USER_INPUT,
+                `${target.tag} can't be warned.`,
             );
         }
 
