@@ -1,11 +1,18 @@
 // messageAdapter.js
 
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  InteractionCollector,
+  InteractionType,
+  MessageFlags,
+} from 'discord.js';
 import { mapArgumentsToOptions } from './prefixParser.js';
 import { createEmbed } from './embeds.js';
 import { handleInteractionError } from './errorHandler.js';
 import { logger } from './logger.js';
 import { InteractionHelper } from './interactionHelper.js';
-import { SLASH_ONLY_COMMANDS } from '../config/commands/prefixRestrictions.js';
 import { getCommandPrefix } from '../config/bot.js';
 import { ResponseCoordinator, buildPrefixUsage } from './responseCoordinator.js';
 import { enforceDefaultCommandPermissions } from './permissionGuard.js';
@@ -52,8 +59,73 @@ export function resolvePrefixAccessKey(commandData, args) {
   return commandName;
 }
 
-export function createMockInteraction(message, commandData, args) {
-  const options = mapArgumentsToOptions(args, commandData);
+// Turns typed mentions, IDs and names into the objects slash commands receive.
+async function resolveEntities(message, options) {
+  const users = {};
+  const members = {};
+  const entities = {};
+  const unknown = [];
+  const byIdOrName = (cache, word) => {
+    const id = word.match(/\d{17,20}/)?.[0];
+    const name = word.replace(/^[#@]/, '').toLowerCase();
+    return (id && cache.get(id)) || cache.find((item) => item.name.toLowerCase() === name) || null;
+  };
+
+  for (const def of options.defs) {
+    const word = options.values[def.name];
+    if (word === undefined || ![6, 7, 8].includes(def.type)) continue;
+
+    let found = null;
+    if (def.type === 6) {
+      const id = word.match(/\d{17,20}/)[0];
+      members[def.name] = await message.guild.members.fetch(id).catch(() => null);
+      found = members[def.name]?.user ?? await message.client.users.fetch(id).catch(() => null);
+      users[def.name] = found;
+    } else if (def.type === 7) {
+      const channel = byIdOrName(message.guild.channels.cache, word);
+      found = !def.channel_types || def.channel_types.includes(channel?.type) ? channel : null;
+    } else {
+      found = byIdOrName(message.guild.roles.cache, word);
+    }
+    if (found) entities[def.name] = found;
+    else unknown.push({ name: def.name, description: def.description, type: def.type });
+  }
+
+  return { users, members, entities, unknown };
+}
+
+// A message cannot open a form, so offer a button that does.
+async function showModalFromButton(message, modal) {
+  const button = new ButtonBuilder().setCustomId(`prefix_form_${message.id}`).setLabel('Open form').setStyle(ButtonStyle.Primary);
+  const prompt = await message.channel.send({
+    content: `<@${message.author.id}> press the button to fill in the form.`,
+    components: [new ActionRowBuilder().addComponents(button)],
+    allowedMentions: { users: [message.author.id] },
+  });
+  const collector = prompt.createMessageComponentCollector({ time: 5 * 60 * 1000 });
+  collector.on('collect', async (press) => {
+    if (press.user.id !== message.author.id) {
+      await press.reply({ content: 'This form is not for you.', flags: MessageFlags.Ephemeral }).catch(() => {});
+      return;
+    }
+    await press.showModal(modal).catch((error) => logger.warn(`Could not open form: ${error.message}`));
+  });
+  collector.on('end', () => prompt.delete().catch(() => {}));
+}
+
+function awaitModalSubmit(client, options) {
+  return new Promise((resolve, reject) => {
+    const collector = new InteractionCollector(client, { ...options, interactionType: InteractionType.ModalSubmit, max: 1 });
+    collector.once('end', (collected, reason) => {
+      if (collected.size) resolve(collected.first());
+      else reject(new Error(`Form closed without an answer: ${reason}`));
+    });
+  });
+}
+
+export function createMockInteraction(message, commandData, args, resolved = null) {
+  const options = mapArgumentsToOptions(args, commandData, message.content);
+  const { users = {}, members = {}, entities = {}, unknown = [] } = resolved ?? {};
   const commandStartTime = Date.now();
 
   const mockInteraction = {
@@ -64,73 +136,36 @@ export function createMockInteraction(message, commandData, args) {
     },
 
     channel: message.channel,
+    channelId: message.channel?.id,
     guild: message.guild,
     guildId: message.guild?.id,
+    inGuild: () => Boolean(message.guild),
 
     commandName: commandData?.name || null,
     commandId: message.id,
     id: message.id,
 
     options: {
-      get: (name) => options.get(name),
+      get: (name) => (options.get(name) === null ? null : { name, value: options.get(name) }),
       getString: (name) => options.getString(name),
-      getUser: (name) => {
-        const userId = options.getUser(name);
-        if (!userId || !message.guild) return null;
-
-        const mentionMatch = userId.match(/<@!?(\d+)>/);
-        const id = mentionMatch ? mentionMatch[1] : userId;
-
-        const cachedMember = message.guild.members.cache.get(id);
-        if (cachedMember) {
-          return cachedMember.user;
-        }
-
-        return {
-          id,
-          username: 'Unknown',
-          bot: false,
-          tag: 'Unknown#0000',
-        };
-      },
-      getMember: (name) => {
-        const userId = options.getUser(name);
-        if (!userId || !message.guild) return null;
-
-        const mentionMatch = userId.match(/<@!?(\d+)>/);
-        const id = mentionMatch ? mentionMatch[1] : userId;
-
-        return message.guild.members.cache.get(id) ?? null;
-      },
-      getChannel: (name) => {
-        const channelId = options.getString(name);
-        if (!channelId || !message.guild) return null;
-
-        const mentionMatch = channelId.match(/<#(\d+)>/);
-        const id = mentionMatch ? mentionMatch[1] : channelId;
-
-        return message.guild.channels.fetch(id).catch(() => null);
-      },
-      getRole: (name) => {
-        const roleId = options.getString(name);
-        if (!roleId || !message.guild) return null;
-
-        const mentionMatch = roleId.match(/<@&(\d+)>/);
-        const id = mentionMatch ? mentionMatch[1] : roleId;
-
-        return message.guild.roles.fetch(id).catch(() => null);
-      },
       getInteger: (name) => options.getInteger(name),
+      getNumber: (name) => options.getNumber(name),
       getBoolean: (name) => options.getBoolean(name),
+      getUser: (name) => users[name] ?? null,
+      getMember: (name) => members[name] ?? null,
+      getChannel: (name) => entities[name] ?? null,
+      getRole: (name) => entities[name] ?? null,
       getSubcommand: () => options.getSubcommand(),
       getSubcommandGroup: () => options.getSubcommandGroup(),
-      validateRequired: () => options.validateRequired(),
-      _hoistedOptions: args.map((arg, index) => ({
-        name: commandData?.options?.[index]?.name || `arg${index}`,
-        value: arg,
-        type: 3,
-      })),
+      validateRequired: () => {
+        const validation = options.validateRequired();
+        const missing = [...validation.missing, ...unknown];
+        return { ...validation, missing, valid: missing.length === 0 };
+      },
     },
+
+    showModal: (modal) => showModalFromButton(message, modal),
+    awaitModalSubmit: (modalOptions) => awaitModalSubmit(message.client, modalOptions),
 
     createdTimestamp: message.createdTimestamp,
     createdAt: message.createdAt,
@@ -171,25 +206,10 @@ export function createMockInteraction(message, commandData, args) {
   return mockInteraction;
 }
 
-export function supportsPrefixExecution(command) {
-  if (command.prefixOnly === false || command.slashOnly === true) {
-    return false;
-  }
-
-  const commandName = command.data?.name?.toLowerCase();
-  if (commandName && SLASH_ONLY_COMMANDS.has(commandName)) {
-    return false;
-  }
-
-  if (command.prefixExecute) {
-    return true;
-  }
-
-  return !!command.execute;
-}
-
 export async function executePrefixCommand(command, message, args, client, prefixOverride = null, guildConfig = null) {
-  const mockInteraction = createMockInteraction(message, command.data, args);
+  const parsed = mapArgumentsToOptions(args, command.data, message.content);
+  const resolved = await resolveEntities(message, parsed);
+  const mockInteraction = createMockInteraction(message, command.data, args, resolved);
   const coordinator = mockInteraction._responseCoordinator;
   const prefix = prefixOverride || getCommandPrefix();
 

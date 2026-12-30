@@ -9,7 +9,10 @@ export { GUILD_CONFIG_DEFAULTS };
 
 export const getGuildConfig = wrapServiceBoundary(async function getGuildConfig(client, guildId, context = {}) {
     const config = await readGuildConfig(client, guildId, context);
-    return normalizeGuildConfig(config, GUILD_CONFIG_DEFAULTS);
+    const normalized = normalizeGuildConfig(config, GUILD_CONFIG_DEFAULTS);
+    // Servers have the old default "!" saved alongside their other settings.
+    if (normalized.prefix === '!') normalized.prefix = GUILD_CONFIG_DEFAULTS.prefix;
+    return normalized;
 }, {
     service: 'guildConfigService',
     operation: 'getGuildConfig',

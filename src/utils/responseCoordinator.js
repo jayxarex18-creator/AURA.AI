@@ -2,6 +2,7 @@
 
 import { buildUserErrorEmbed } from './embeds.js';
 import { logger } from './logger.js';
+import { MessageFlags } from 'discord.js';
 
 function getCommandJson(commandData) {
   return commandData?.toJSON ? commandData.toJSON() : commandData;
@@ -27,6 +28,14 @@ export function buildPrefixUsage(prefix, commandData, validation) {
   }
 
   return usageParts.filter(Boolean).join(' ');
+}
+
+// "Only you can see this" does not exist for normal messages.
+function forChannel(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const { flags, ephemeral, ...rest } = payload;
+  const allowed = Number(flags || 0) & MessageFlags.IsComponentsV2;
+  return allowed ? { ...rest, flags: allowed } : rest;
 }
 
 export class ResponseCoordinator {
@@ -86,7 +95,7 @@ export class ResponseCoordinator {
       return null;
     }
 
-    const sentMessage = await this.message.channel.send(payload);
+    const sentMessage = await this.message.channel.send(forChannel(payload));
     this.setReplyMessage(sentMessage);
     return sentMessage;
   }
@@ -109,7 +118,7 @@ export class ResponseCoordinator {
     this.interaction.replied = true;
 
     if (this.message?.channel) {
-      const sentMessage = await this.message.channel.send(payload);
+      const sentMessage = await this.message.channel.send(forChannel(payload));
       this.setReplyMessage(sentMessage);
       return sentMessage;
     }
@@ -146,11 +155,11 @@ export class ResponseCoordinator {
     const existing = this.getReplyMessage();
     if (existing) {
       try {
-        return await existing.edit(payload);
+        return await existing.edit(forChannel(payload));
       } catch (error) {
         logger.debug(`ResponseCoordinator edit failed: ${error.message}`);
         if (this.message?.channel) {
-          const sentMessage = await this.message.channel.send(payload);
+          const sentMessage = await this.message.channel.send(forChannel(payload));
           this.setReplyMessage(sentMessage);
           return sentMessage;
         }
@@ -172,7 +181,7 @@ export class ResponseCoordinator {
 
   async followUp(payload) {
     if (this.message?.channel) {
-      return this.message.channel.send(payload);
+      return this.message.channel.send(forChannel(payload));
     }
 
     return this.interaction.followUp(payload);
