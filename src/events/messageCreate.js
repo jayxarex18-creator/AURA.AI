@@ -18,9 +18,14 @@ import {
   isValidCountingMessage,
   recordCorrectCount,
 } from '../services/countingGameService.js';
+import { askAura } from '../services/aiChatService.js';
 
 const MESSAGE_XP_RATE_LIMIT_ATTEMPTS = 12;
 const MESSAGE_XP_RATE_LIMIT_WINDOW_MS = 10000;
+const MAX_TRACKED_AI_REPLIES = 1000;
+
+// Replying to one of these continues the chat without another mention.
+const aiReplyIds = new Set();
 
 export default {
   name: Events.MessageCreate,
@@ -38,6 +43,8 @@ export default {
       await handlePrefixCommand(message, client);
 
       await handleLeveling(message, client);
+
+      await handleAiChat(message, client);
     } catch (error) {
       logger.error('Error in messageCreate event:', error);
     }
@@ -143,6 +150,33 @@ async function handlePrefixCommand(message, client) {
     await executePrefixCommand(command, message, args, client, prefix, guildConfig);
   } catch (error) {
     logger.error('Error handling prefix command:', error);
+  }
+}
+
+async function handleAiChat(message, client) {
+  try {
+    const botId = client.user.id;
+    const botRoleId = message.guild.members.me?.roles.botRole?.id;
+    // Discord's autocomplete can insert the bot's role instead of the bot user.
+    const mentions = [`<@${botId}>`, `<@!${botId}>`, ...(botRoleId ? [`<@&${botRoleId}>`] : [])];
+    const mentioned = mentions.some((mention) => message.content.includes(mention));
+    if (!mentioned && !aiReplyIds.has(message.reference?.messageId)) return;
+
+    const guildConfig = await getGuildConfig(client, message.guild.id);
+    if (parsePrefixCommand(message.content, guildConfig?.prefix || getCommandPrefix())) return;
+    if (isMaintenanceMode() && !isBotOwner(message.author.id)) return;
+    if (!isCommandCategoryEnabled('Search')) return;
+    if (!(await isCommandEnabled(client, message.guild.id, 'ask', 'Search'))) return;
+
+    const question = mentions.reduce((text, mention) => text.replaceAll(mention, ''), message.content).trim();
+    await message.channel.sendTyping().catch(() => {});
+    const content = await askAura({ question, userId: message.author.id, channelId: message.channel.id });
+    const reply = await message.reply({ content, allowedMentions: { parse: [], repliedUser: true } });
+
+    aiReplyIds.add(reply.id);
+    if (aiReplyIds.size > MAX_TRACKED_AI_REPLIES) aiReplyIds.delete(aiReplyIds.values().next().value);
+  } catch (error) {
+    logger.error('Error handling AI chat message:', error);
   }
 }
 
