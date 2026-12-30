@@ -174,9 +174,9 @@ async function handleAiChat(message, client) {
     const mentions = [`<@${botId}>`, `<@!${botId}>`, ...(botRoleId ? [`<@&${botRoleId}>`] : [])];
     const mentioned = mentions.some((mention) => message.content.includes(mention));
     if (!mentioned && !aiReplyIds.has(message.reference?.messageId)) {
-      // Leave replies and pings between members alone, and skip image-only posts.
+      // Leave replies and messages addressed to a member alone, and skip image-only posts.
       if (!isAiChannel(message.channel) || !message.content.trim()) return;
-      if (message.reference || message.mentions?.users.size) return;
+      if (message.reference || /^\s*<@!?\d+>/.test(message.content)) return;
     }
 
     const guildConfig = await getGuildConfig(client, message.guild.id);
