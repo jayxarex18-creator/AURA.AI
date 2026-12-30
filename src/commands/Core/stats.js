@@ -18,8 +18,11 @@ export default {
         0,
       );
       const nodeVersion = process.version;
+      const seconds = Math.floor(interaction.client.uptime / 1000);
+      const uptime = `${Math.floor(seconds / 86400)}d ${Math.floor(seconds / 3600) % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
 
       const embed = createEmbed({ title: "System Statistics", description: "Real-time performance metrics." }).addFields(
+        { name: "Uptime", value: uptime, inline: true },
         { name: "Servers", value: `${totalGuilds}`, inline: true },
         { name: "Users", value: `${totalMembers}`, inline: true },
         { name: "Node.js", value: `${nodeVersion}`, inline: true },
