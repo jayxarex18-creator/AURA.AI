@@ -6,6 +6,8 @@ const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 // Used when there is no GEMINI_API_KEY.
 const FREE_AI_URL = 'https://text.pollinations.ai/openai';
+// Who AURA.AI names as the server owner.
+const SERVER_OWNER_NAME = 'Yuv_17';
 const MAX_QUESTION_LENGTH = 2000;
 const MAX_REPLY_LENGTH = 2000;
 const HISTORY_TURNS = 4;
@@ -80,6 +82,17 @@ async function answerWithoutKey(key, contents, system) {
   }
 }
 
+// A <@id> mention if the owner can be found in the server, otherwise the plain name.
+async function ownerMention(guild) {
+  const wanted = SERVER_OWNER_NAME.toLowerCase();
+  const found = await guild.members.fetch({ query: SERVER_OWNER_NAME, limit: 10 }).catch(() => null);
+  const members = [...(found?.values() ?? [])];
+  // Usernames are unique, so prefer them over display names anyone can copy.
+  const owner = members.find((member) => member.user.username.toLowerCase() === wanted)
+    ?? members.find((member) => member.displayName.toLowerCase() === wanted);
+  return owner ? `<@${owner.id}>` : `@${SERVER_OWNER_NAME}`;
+}
+
 // What the AI cannot know by itself: the time, this server, and the people asked about.
 async function describeContext(guild, userId, question) {
   const now = new Date();
@@ -89,6 +102,7 @@ async function describeContext(guild, userId, question) {
   if (!guild) return lines.join('\n');
 
   lines.push(`You are chatting in the Discord server "${guild.name}" with ${guild.memberCount} members.`);
+  lines.push(`The owner of this server is ${await ownerMention(guild)}. When asked who the owner is, answer with exactly that.`);
 
   const mentioned = [...question.matchAll(/<@!?(\d+)>/g)].map((match) => match[1]);
   for (const id of new Set([userId, ...mentioned.slice(0, 5)])) {
@@ -96,7 +110,7 @@ async function describeContext(guild, userId, question) {
     if (!member) continue;
     const roles = member.roles.cache.filter((role) => role.id !== guild.id).map((role) => role.name);
     const who = id === userId ? 'The person asking' : 'A mentioned member';
-    lines.push(`${who}: <@${id}>, name "${member.displayName}", roles: ${roles.join(', ') || 'none'}${id === guild.ownerId ? ', owns the server' : ''}.`);
+    lines.push(`${who}: <@${id}>, name "${member.displayName}", roles: ${roles.join(', ') || 'none'}.`);
   }
   return lines.join('\n');
 }
