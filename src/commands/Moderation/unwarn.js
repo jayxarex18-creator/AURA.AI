@@ -1,8 +1,8 @@
-import { SlashCommandBuilder, PermissionFlagsBits } from 'discord.js';
+import { SlashCommandBuilder } from 'discord.js';
 import { successEmbed } from '../../utils/embeds.js';
 import { logModerationAction } from '../../utils/moderation.js';
 import { logger } from '../../utils/logger.js';
-import { WarningService } from '../../services/moderation/warningService.js';
+import { WarningService, canRemoveWarnings } from '../../services/moderation/warningService.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 
@@ -21,8 +21,7 @@ export default {
                 .setName("number")
                 .setMinValue(1)
                 .setDescription("Warning number from /warnings (default: the latest)"),
-        )
-        .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
+        ),
     category: "moderation",
 
     async execute(interaction, config, client) {
@@ -39,6 +38,14 @@ export default {
         const target = interaction.options.getUser("target");
         const moderator = interaction.user;
         const guildId = interaction.guildId;
+
+        if (!canRemoveWarnings(moderator.id)) {
+            throw new TitanBotError(
+                'Not allowed to remove warnings',
+                ErrorTypes.PERMISSION,
+                'You are not allowed to remove warnings.',
+            );
+        }
 
         const warnings = await WarningService.getWarnings(guildId, target.id);
         if (warnings.length === 0) {
