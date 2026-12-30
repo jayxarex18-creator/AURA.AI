@@ -19,7 +19,7 @@ import {
 } from '../services/countingGameService.js';
 import { askAura } from '../services/aiChatService.js';
 import { containsAbuse } from '../services/moderation/abuseFilter.js';
-import { WarningService } from '../services/moderation/warningService.js';
+import { WarningService, isWarningExempt } from '../services/moderation/warningService.js';
 import { applyWarningTimeout } from '../services/moderation/warningTimeout.js';
 import { logModerationAction } from '../utils/moderation.js';
 
@@ -71,6 +71,7 @@ export default {
 
 async function handleAbuse(message, client) {
   try {
+    if (isWarningExempt(message.author.id)) return;
     let text = message.content;
     const guildConfig = await getGuildConfig(client, message.guild.id);
     const parsed = parsePrefixCommand(text, guildConfig?.prefix || getCommandPrefix());
