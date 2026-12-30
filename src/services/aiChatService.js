@@ -93,7 +93,40 @@ async function ownerMention(guild) {
   return owner ? `<@${owner.id}>` : `@${SERVER_OWNER_NAME}`;
 }
 
-// What the AI cannot know by itself: the time, this server, and the people asked about.
+const MAX_DESCRIBED_MENTIONS = 5;
+const MAX_LISTED_MEMBERS = 30;
+const NOTABLE_PERMISSIONS = ['Administrator', 'ManageGuild', 'ManageRoles', 'ManageChannels', 'BanMembers', 'KickMembers', 'ModerateMembers', 'ManageMessages'];
+
+const mentionedIds = (text, pattern) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]))].slice(0, MAX_DESCRIBED_MENTIONS);
+const formatDate = (date) => date?.toISOString().slice(0, 10) ?? 'unknown';
+const notablePermissions = (holder) => NOTABLE_PERMISSIONS.filter((name) => holder.permissions?.has(name, false)).join(', ') || 'no staff permissions';
+
+function describeMember(member, guild, label, owner) {
+  const roles = [...member.roles.cache.values()]
+    .filter((role) => role.id !== guild.id)
+    .sort((a, b) => b.position - a.position)
+    .map((role) => role.name);
+  return [
+    `${label}: <@${member.id}>, display name "${member.displayName}", username "${member.user.username}"`,
+    member.user.bot ? 'is a bot' : 'is a person',
+    `roles from highest: ${roles.join(', ') || 'none'}`,
+    notablePermissions(member),
+    `joined the server ${formatDate(member.joinedAt)}`,
+    `Discord account created ${formatDate(member.user.createdAt)}`,
+    ...(owner === `<@${member.id}>` ? ['is the server owner'] : []),
+  ].join('; ') + '.';
+}
+
+async function describeRole(role) {
+  // The cache may only hold recently active members, so load them all first.
+  await role.guild.members.fetch().catch(() => null);
+  const members = [...role.members.values()];
+  const listed = members.slice(0, MAX_LISTED_MEMBERS).map((member) => member.displayName).join(', ');
+  const rest = members.length > MAX_LISTED_MEMBERS ? ` and ${members.length - MAX_LISTED_MEMBERS} more` : '';
+  return `A mentioned role: <@&${role.id}>, name "${role.name}"; ${members.length} members: ${listed || 'nobody'}${rest}; ${notablePermissions(role)}; created ${formatDate(role.createdAt)}.`;
+}
+
+// What the AI cannot know by itself: the time, this server, and the people and roles asked about.
 async function describeContext(guild, userId, question) {
   const now = new Date();
   const lines = [
@@ -101,16 +134,18 @@ async function describeContext(guild, userId, question) {
   ];
   if (!guild) return lines.join('\n');
 
+  const owner = await ownerMention(guild);
   lines.push(`You are chatting in the Discord server "${guild.name}" with ${guild.memberCount} members.`);
-  lines.push(`The owner of this server is ${await ownerMention(guild)}. When asked who the owner is, answer with exactly that.`);
+  lines.push(`The owner of this server is ${owner}. When asked who the owner is, answer with exactly that.`);
+  lines.push('When asked who a mentioned member or role is, introduce them in a few friendly sentences using only the details below. Write them as the same <@id> or <@&id> mention.');
 
-  const mentioned = [...question.matchAll(/<@!?(\d+)>/g)].map((match) => match[1]);
-  for (const id of new Set([userId, ...mentioned.slice(0, 5)])) {
+  for (const id of new Set([userId, ...mentionedIds(question, /<@!?(\d+)>/g)])) {
     const member = await guild.members.fetch(id).catch(() => null);
-    if (!member) continue;
-    const roles = member.roles.cache.filter((role) => role.id !== guild.id).map((role) => role.name);
-    const who = id === userId ? 'The person asking' : 'A mentioned member';
-    lines.push(`${who}: <@${id}>, name "${member.displayName}", roles: ${roles.join(', ') || 'none'}.`);
+    if (member) lines.push(describeMember(member, guild, id === userId ? 'The person asking' : 'A mentioned member', owner));
+  }
+  for (const id of mentionedIds(question, /<@&(\d+)>/g)) {
+    const role = guild.roles.cache.get(id);
+    if (role) lines.push(await describeRole(role));
   }
   return lines.join('\n');
 }
