@@ -4,9 +4,8 @@ import { checkRateLimit } from '../utils/rateLimiter.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-// Used when there is no GEMINI_API_KEY. Neither needs a key.
+// Used when there is no GEMINI_API_KEY.
 const FREE_AI_URL = 'https://text.pollinations.ai/openai';
-const WIKIPEDIA_URL = 'https://en.wikipedia.org/w/api.php';
 const MAX_QUESTION_LENGTH = 2000;
 const MAX_REPLY_LENGTH = 2000;
 const HISTORY_TURNS = 4;
@@ -36,12 +35,12 @@ function saveHistory(key, turns) {
   if (histories.size > MAX_HISTORIES) histories.delete(histories.keys().next().value);
 }
 
-async function generate(contents, useSearch) {
+async function generate(contents, system, useSearch) {
   const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
   const { data } = await axios.post(
     `${API_BASE}/${model}:generateContent`,
     {
-      systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT} Today is ${new Date().toDateString()}.` }] },
+      systemInstruction: { parts: [{ text: system }] },
       contents,
       ...(useSearch && { tools: [{ google_search: {} }] }),
     },
@@ -50,13 +49,13 @@ async function generate(contents, useSearch) {
   return data?.candidates?.[0];
 }
 
-async function generateWithoutKey(contents) {
+async function generateWithoutKey(contents, system) {
   const { data } = await axios.post(
     FREE_AI_URL,
     {
       model: 'openai',
       messages: [
-        { role: 'system', content: `${SYSTEM_PROMPT} Today is ${new Date().toDateString()}.` },
+        { role: 'system', content: system },
         ...contents.map(({ role, parts }) => ({
           role: role === 'model' ? 'assistant' : role,
           content: parts.map((part) => part.text).join(''),
@@ -70,39 +69,36 @@ async function generateWithoutKey(contents) {
   return answer;
 }
 
-// The free AI has a small daily limit; after that, look the question up instead.
-async function searchWikipedia(question) {
-  // "Who is X?" ranks better as just "X".
-  const topic = question.replace(/^(who|what|where)('s| is| are| was| were)\s+((a|an|the)\s+)?/i, '').replace(/\?+$/, '');
-  const { data } = await axios.get(WIKIPEDIA_URL, {
-    params: {
-      action: 'query', format: 'json', generator: 'search', gsrsearch: topic.slice(0, 300), gsrlimit: 1,
-      prop: 'extracts|info', exintro: 1, explaintext: 1, inprop: 'url',
-    },
-    headers: { 'User-Agent': 'AURA.AI-Discord-bot (https://github.com/jayxarex18-creator/AURA.AI)' },
-    timeout: 15_000,
-  });
-  const page = Object.values(data?.query?.pages || {})[0];
-  if (!page?.extract) return "I couldn't find anything on that. Try asking with different words.";
-  const summary = page.extract.length > 900 ? `${page.extract.slice(0, 900)}…` : page.extract;
-  return `**${page.title}** (from Wikipedia)\n${summary}\n-# <${page.fullurl}>`;
-}
-
-async function answerWithoutKey(key, contents) {
+async function answerWithoutKey(key, contents, system) {
   try {
-    const answer = await generateWithoutKey(contents);
+    const answer = await generateWithoutKey(contents, system);
     saveHistory(key, [...contents, { role: 'model', parts: [{ text: answer }] }]);
     return formatReply(answer);
   } catch (error) {
-    logger.warn(`Free AI unavailable (${error.response?.status || error.message}), searching Wikipedia`);
+    logger.warn(`Free AI unavailable: ${error.response?.status || error.message}`);
+    return "I can't answer right now because the free AI limit is used up. The server owner can fix this by adding a free `GEMINI_API_KEY`.";
   }
+}
 
-  try {
-    return await searchWikipedia(contents.at(-1).parts[0].text);
-  } catch (error) {
-    logger.error(`Wikipedia search failed: ${error.message}`);
-    return "I couldn't get an answer just now. Try again shortly.";
+// What the AI cannot know by itself: the time, this server, and the people asked about.
+async function describeContext(guild, userId, question) {
+  const now = new Date();
+  const lines = [
+    `Current time: ${now.toUTCString()}. When asked the time, write <t:${Math.floor(now.getTime() / 1000)}:t>, which Discord shows in the reader's own time zone.`,
+  ];
+  if (!guild) return lines.join('\n');
+
+  lines.push(`You are chatting in the Discord server "${guild.name}" with ${guild.memberCount} members.`);
+
+  const mentioned = [...question.matchAll(/<@!?(\d+)>/g)].map((match) => match[1]);
+  for (const id of new Set([userId, ...mentioned.slice(0, 5)])) {
+    const member = await guild.members.fetch(id).catch(() => null);
+    if (!member) continue;
+    const roles = member.roles.cache.filter((role) => role.id !== guild.id).map((role) => role.name);
+    const who = id === userId ? 'The person asking' : 'A mentioned member';
+    lines.push(`${who}: <@${id}>, name "${member.displayName}", roles: ${roles.join(', ') || 'none'}${id === guild.ownerId ? ', owns the server' : ''}.`);
   }
+  return lines.join('\n');
 }
 
 export function formatReply(text, groundingChunks = []) {
@@ -125,7 +121,7 @@ export function formatReply(text, groundingChunks = []) {
 }
 
 /** Returns the message to send back. Never throws. */
-export async function askAura({ question, userId, channelId }) {
+export async function askAura({ question, userId, channelId, guild }) {
   const prompt = String(question || '').trim().slice(0, MAX_QUESTION_LENGTH);
   if (!prompt) return 'Ask me a question.';
 
@@ -136,17 +132,19 @@ export async function askAura({ question, userId, channelId }) {
   const key = `${channelId}:${userId}`;
   const contents = [...getHistory(key), { role: 'user', parts: [{ text: prompt }] }];
 
-  if (!process.env.GEMINI_API_KEY) return answerWithoutKey(key, contents);
+  const system = `${SYSTEM_PROMPT}\n${await describeContext(guild, userId, prompt)}`;
+
+  if (!process.env.GEMINI_API_KEY) return answerWithoutKey(key, contents, system);
 
   try {
     let candidate;
     try {
-      candidate = await generate(contents, true);
+      candidate = await generate(contents, system, true);
     } catch (error) {
       // Google Search needs a paid key; answer without it when it is refused.
       if (![400, 403, 429].includes(error.response?.status)) throw error;
       logger.warn(`AI search unavailable (${error.response.status}), answering without it`);
-      candidate = await generate(contents, false);
+      candidate = await generate(contents, system, false);
     }
 
     const answer = (candidate?.content?.parts || [])
