@@ -27,6 +27,19 @@ const MAX_TRACKED_AI_REPLIES = 1000;
 // Replying to one of these continues the chat without another mention.
 const aiReplyIds = new Set();
 
+// In this channel every message is a question, no mention needed.
+// Channel names are often styled with small capitals, so map those back first.
+const AI_CHANNEL_NAME = 'chat-with-aura';
+const SMALL_CAPS = 'ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘʀꜱᴛᴜᴠᴡʏᴢ';
+const PLAIN_LETTERS = 'abcdefghijklmnoprstuvwyz';
+
+function isAiChannel(channel) {
+  const name = [...String(channel.name || '').normalize('NFKC').toLowerCase()]
+    .map((char) => PLAIN_LETTERS[SMALL_CAPS.indexOf(char)] ?? char)
+    .join('');
+  return name.includes(AI_CHANNEL_NAME);
+}
+
 export default {
   name: Events.MessageCreate,
   async execute(message, client) {
@@ -160,7 +173,11 @@ async function handleAiChat(message, client) {
     // Discord's autocomplete can insert the bot's role instead of the bot user.
     const mentions = [`<@${botId}>`, `<@!${botId}>`, ...(botRoleId ? [`<@&${botRoleId}>`] : [])];
     const mentioned = mentions.some((mention) => message.content.includes(mention));
-    if (!mentioned && !aiReplyIds.has(message.reference?.messageId)) return;
+    if (!mentioned && !aiReplyIds.has(message.reference?.messageId)) {
+      // Leave replies and pings between members alone, and skip image-only posts.
+      if (!isAiChannel(message.channel) || !message.content.trim()) return;
+      if (message.reference || message.mentions?.users.size) return;
+    }
 
     const guildConfig = await getGuildConfig(client, message.guild.id);
     if (parsePrefixCommand(message.content, guildConfig?.prefix || getCommandPrefix())) return;
