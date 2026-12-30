@@ -20,6 +20,7 @@ import {
 import { askAura } from '../services/aiChatService.js';
 import { containsAbuse } from '../services/moderation/abuseFilter.js';
 import { WarningService, isWarningExempt } from '../services/moderation/warningService.js';
+import { addAbuseStrike } from '../services/moderation/abuseStrikes.js';
 import { applyWarningTimeout } from '../services/moderation/warningTimeout.js';
 import { logModerationAction } from '../utils/moderation.js';
 
@@ -80,6 +81,7 @@ async function handleAbuse(message, client) {
       text = parsed.args.join(' ');
     }
     if (!containsAbuse(text)) return;
+    if (!(await addAbuseStrike(message.guild.id, message.author.id))) return;
 
     const reason = 'Abusive language';
     const { id, totalCount } = await WarningService.addWarning({
