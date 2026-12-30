@@ -3,7 +3,7 @@ import { SlashCommandBuilder, PermissionFlagsBits, ActionRowBuilder, ButtonBuild
 import { createEmbed } from '../../utils/embeds.js';
 import { logEvent } from '../../utils/moderation.js';
 import { logger } from '../../utils/logger.js';
-import { WarningService } from '../../services/moderation/warningService.js';
+import { WarningService, canRemoveWarnings } from '../../services/moderation/warningService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 
 export default {
@@ -93,6 +93,6 @@ export default {
             },
         });
 
-        await InteractionHelper.safeEditReply(interaction, { embeds: [embed], components: [actionRow] });
+        await InteractionHelper.safeEditReply(interaction, { embeds: [embed], components: canRemoveWarnings(interaction.user.id) ? [actionRow] : [] });
     },
 };

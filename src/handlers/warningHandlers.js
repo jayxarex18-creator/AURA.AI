@@ -1,6 +1,6 @@
 import { ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, MessageFlags } from 'discord.js';
 import { successEmbed } from '../utils/embeds.js';
-import { WarningService } from '../services/moderation/warningService.js';
+import { WarningService, canRemoveWarnings } from '../services/moderation/warningService.js';
 import { InteractionHelper } from '../utils/interactionHelper.js';
 import { logger } from '../utils/logger.js';
 
@@ -11,6 +11,10 @@ const warningDeleteSpecificHandler = {
     try {
       const [, targetUserId, originalModeratorId] = interaction.customId.split(':');
       
+      if (!canRemoveWarnings(interaction.user.id)) {
+        return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You are not allowed to remove warnings.' });
+      }
+
       if (interaction.user.id !== originalModeratorId) {
         return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'Only the moderator who viewed these warnings can delete them.' });
       }
@@ -44,6 +48,10 @@ const warningClearAllHandler = {
     try {
       const [, targetUserId, originalModeratorId] = interaction.customId.split(':');
       
+      if (!canRemoveWarnings(interaction.user.id)) {
+        return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You are not allowed to remove warnings.' });
+      }
+
       if (interaction.user.id !== originalModeratorId) {
         return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'Only the moderator who viewed these warnings can clear them.' });
       }
@@ -79,6 +87,10 @@ async function warningDeleteModalHandler(interaction, client) {
   try {
     const [, targetUserId, originalModeratorId] = interaction.customId.split(':');
     
+    if (!canRemoveWarnings(interaction.user.id)) {
+      return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You are not allowed to remove warnings.' });
+    }
+
     if (interaction.user.id !== originalModeratorId) {
       return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'Only the original moderator can delete warnings.' });
     }
@@ -125,6 +137,10 @@ async function warningClearConfirmModalHandler(interaction, client) {
   try {
     const [, targetUserId, originalModeratorId] = interaction.customId.split(':');
     
+    if (!canRemoveWarnings(interaction.user.id)) {
+      return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You are not allowed to remove warnings.' });
+    }
+
     if (interaction.user.id !== originalModeratorId) {
       return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'Only the original moderator can clear warnings.' });
     }
