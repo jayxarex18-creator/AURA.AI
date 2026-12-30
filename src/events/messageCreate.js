@@ -18,6 +18,9 @@ import {
   recordCorrectCount,
 } from '../services/countingGameService.js';
 import { askAura } from '../services/aiChatService.js';
+import { containsAbuse } from '../services/moderation/abuseFilter.js';
+import { WarningService } from '../services/moderation/warningService.js';
+import { logModerationAction } from '../utils/moderation.js';
 
 const MESSAGE_XP_RATE_LIMIT_ATTEMPTS = 12;
 const MESSAGE_XP_RATE_LIMIT_WINDOW_MS = 10000;
@@ -47,6 +50,8 @@ export default {
 
       logger.debug(`Message received from ${message.author.tag}: ${message.content}`);
 
+      await handleAbuse(message, client);
+
       const countingProcessed = await handleCountingGame(message, client);
       if (countingProcessed) {
         return;
@@ -62,6 +67,57 @@ export default {
     }
   }
 };
+
+async function handleAbuse(message, client) {
+  try {
+    let text = message.content;
+    const guildConfig = await getGuildConfig(client, message.guild.id);
+    const parsed = parsePrefixCommand(text, guildConfig?.prefix || getCommandPrefix());
+    // A command name is not abuse (there is an economy command called "slut").
+    if (parsed && client.commands.has(resolveCommandAlias(parsed.commandName))) {
+      text = parsed.args.join(' ');
+    }
+    if (!containsAbuse(text)) return;
+
+    const reason = 'Abusive language';
+    const { id, totalCount } = await WarningService.addWarning({
+      guildId: message.guild.id,
+      userId: message.author.id,
+      moderatorId: client.user.id,
+      reason,
+    });
+
+    await message.channel.send({
+      content: `<@${message.author.id}>`,
+      embeds: [createEmbed({
+        title: '⚠️ Warning',
+        description: `Please don't use abusive language here.\n**Total warnings:** ${totalCount}`,
+        color: 'warning',
+      })],
+      allowedMentions: { users: [message.author.id] },
+    }).catch((error) => logger.warn('Could not send abuse warning:', error));
+
+    await logModerationAction({
+      client,
+      guild: message.guild,
+      event: {
+        action: 'User Warned',
+        target: `${message.author.tag} (${message.author.id})`,
+        executor: `${client.user.tag} (${client.user.id})`,
+        reason,
+        metadata: {
+          userId: message.author.id,
+          moderatorId: client.user.id,
+          totalWarns: totalCount,
+          warningNumber: totalCount,
+          warningId: id,
+        },
+      },
+    });
+  } catch (error) {
+    logger.error('Error handling abusive message:', error);
+  }
+}
 
 async function handlePrefixCommand(message, client) {
   try {
