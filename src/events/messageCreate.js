@@ -20,6 +20,7 @@ import {
 import { askAura } from '../services/aiChatService.js';
 import { containsAbuse } from '../services/moderation/abuseFilter.js';
 import { WarningService } from '../services/moderation/warningService.js';
+import { applyWarningTimeout } from '../services/moderation/warningTimeout.js';
 import { logModerationAction } from '../utils/moderation.js';
 
 const MESSAGE_XP_RATE_LIMIT_ATTEMPTS = 12;
@@ -114,6 +115,12 @@ async function handleAbuse(message, client) {
         },
       },
     });
+
+    const notice = await applyWarningTimeout(message.guild, message.member);
+    if (notice) {
+      await message.channel.send({ content: notice, allowedMentions: { users: [message.author.id] } })
+        .catch((error) => logger.warn('Could not send abuse warning:', error));
+    }
   } catch (error) {
     logger.error('Error handling abusive message:', error);
   }
