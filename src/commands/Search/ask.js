@@ -8,6 +8,7 @@ async function answer(interaction, question) {
         question,
         userId: interaction.user.id,
         channelId: interaction.channel?.id,
+        guild: interaction.guild,
     });
     await InteractionHelper.safeEditReply(interaction, { content, allowedMentions: { parse: [] } });
 }

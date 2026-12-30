@@ -170,7 +170,7 @@ async function handleAiChat(message, client) {
 
     const question = mentions.reduce((text, mention) => text.replaceAll(mention, ''), message.content).trim();
     await message.channel.sendTyping().catch(() => {});
-    const content = await askAura({ question, userId: message.author.id, channelId: message.channel.id });
+    const content = await askAura({ question, userId: message.author.id, channelId: message.channel.id, guild: message.guild });
     const reply = await message.reply({ content, allowedMentions: { parse: [], repliedUser: true } });
 
     aiReplyIds.add(reply.id);
