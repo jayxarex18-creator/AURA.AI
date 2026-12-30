@@ -4,6 +4,9 @@ import { checkRateLimit } from '../utils/rateLimiter.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+// Used when there is no GEMINI_API_KEY. Neither needs a key.
+const FREE_AI_URL = 'https://text.pollinations.ai/openai';
+const WIKIPEDIA_URL = 'https://en.wikipedia.org/w/api.php';
 const MAX_QUESTION_LENGTH = 2000;
 const MAX_REPLY_LENGTH = 2000;
 const HISTORY_TURNS = 4;
@@ -47,6 +50,61 @@ async function generate(contents, useSearch) {
   return data?.candidates?.[0];
 }
 
+async function generateWithoutKey(contents) {
+  const { data } = await axios.post(
+    FREE_AI_URL,
+    {
+      model: 'openai',
+      messages: [
+        { role: 'system', content: `${SYSTEM_PROMPT} Today is ${new Date().toDateString()}.` },
+        ...contents.map(({ role, parts }) => ({
+          role: role === 'model' ? 'assistant' : role,
+          content: parts.map((part) => part.text).join(''),
+        })),
+      ],
+    },
+    { timeout: 45_000 },
+  );
+  const answer = data?.choices?.[0]?.message?.content?.trim();
+  if (!answer) throw new Error('empty answer');
+  return answer;
+}
+
+// The free AI has a small daily limit; after that, look the question up instead.
+async function searchWikipedia(question) {
+  // "Who is X?" ranks better as just "X".
+  const topic = question.replace(/^(who|what|where)('s| is| are| was| were)\s+((a|an|the)\s+)?/i, '').replace(/\?+$/, '');
+  const { data } = await axios.get(WIKIPEDIA_URL, {
+    params: {
+      action: 'query', format: 'json', generator: 'search', gsrsearch: topic.slice(0, 300), gsrlimit: 1,
+      prop: 'extracts|info', exintro: 1, explaintext: 1, inprop: 'url',
+    },
+    headers: { 'User-Agent': 'AURA.AI-Discord-bot (https://github.com/jayxarex18-creator/AURA.AI)' },
+    timeout: 15_000,
+  });
+  const page = Object.values(data?.query?.pages || {})[0];
+  if (!page?.extract) return "I couldn't find anything on that. Try asking with different words.";
+  const summary = page.extract.length > 900 ? `${page.extract.slice(0, 900)}…` : page.extract;
+  return `**${page.title}** (from Wikipedia)\n${summary}\n-# <${page.fullurl}>`;
+}
+
+async function answerWithoutKey(key, contents) {
+  try {
+    const answer = await generateWithoutKey(contents);
+    saveHistory(key, [...contents, { role: 'model', parts: [{ text: answer }] }]);
+    return formatReply(answer);
+  } catch (error) {
+    logger.warn(`Free AI unavailable (${error.response?.status || error.message}), searching Wikipedia`);
+  }
+
+  try {
+    return await searchWikipedia(contents.at(-1).parts[0].text);
+  } catch (error) {
+    logger.error(`Wikipedia search failed: ${error.message}`);
+    return "I couldn't get an answer just now. Try again shortly.";
+  }
+}
+
 export function formatReply(text, groundingChunks = []) {
   const links = groundingChunks
     .filter((chunk) => chunk.web?.uri)
@@ -71,16 +129,14 @@ export async function askAura({ question, userId, channelId }) {
   const prompt = String(question || '').trim().slice(0, MAX_QUESTION_LENGTH);
   if (!prompt) return 'Ask me a question.';
 
-  if (!process.env.GEMINI_API_KEY) {
-    return 'AI chat is not set up yet. The bot owner needs to add `GEMINI_API_KEY`.';
-  }
-
   if (!(await checkRateLimit(`ai-chat:${userId}`, RATE_LIMIT_ATTEMPTS, RATE_LIMIT_WINDOW_MS))) {
     return 'You are asking too fast. Try again in a minute.';
   }
 
   const key = `${channelId}:${userId}`;
   const contents = [...getHistory(key), { role: 'user', parts: [{ text: prompt }] }];
+
+  if (!process.env.GEMINI_API_KEY) return answerWithoutKey(key, contents);
 
   try {
     let candidate;
