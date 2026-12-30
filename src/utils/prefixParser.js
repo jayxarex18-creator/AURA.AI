@@ -10,8 +10,9 @@ export function parsePrefixCommand(content, prefix) {
 
   const withoutPrefix = content.slice(prefix.length).trim();
   
+  // The prefix on its own shows the help menu.
   if (!withoutPrefix) {
-    return null;
+    return { commandName: 'help', args: [] };
   }
 
   const args = parseArguments(withoutPrefix);
