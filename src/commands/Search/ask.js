@@ -26,8 +26,4 @@ export default {
         await answer(interaction, interaction.options.getString('question'));
     },
 
-    // "!ask what is..." needs every word, not just the first argument.
-    async prefixExecute(interaction) {
-        await answer(interaction, interaction.options._hoistedOptions.map(option => option.value).join(' '));
-    },
 };

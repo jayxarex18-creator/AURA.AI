@@ -139,6 +139,15 @@ export default {
             `**Contains:** ${hasLower ? 'Lowercase' : ''}${hasUpper ? ', Uppercase' : ''}${hasNumber ? ', Numbers' : ''}${hasSymbol ? ', Symbols' : ''}`
         ).setColor(strengthColor);
 
+        // A normal message is visible to everyone, so "a!generatepassword" sends it privately.
+        if (interaction._isPrefixCommand) {
+            const sent = await interaction.user.send({ embeds: [embed] }).catch(() => null);
+            await InteractionHelper.safeEditReply(interaction, {
+                content: sent ? 'I sent your password in a direct message.' : 'I could not DM you. Turn on direct messages, or use /generatepassword.',
+            });
+            return;
+        }
+
         await InteractionHelper.safeEditReply(interaction, {
             embeds: [embed],
         });

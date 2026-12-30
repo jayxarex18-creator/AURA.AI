@@ -1,10 +1,10 @@
 // prefixParser.js
 
 import { resolveSubcommandAlias } from '../config/commands/commandAliases.js';
-import { logger } from './logger.js';
 
 export function parsePrefixCommand(content, prefix) {
-  if (!content || !content.startsWith(prefix)) {
+  // Phones capitalise the first letter, so "A!help" must work too.
+  if (!content || !content.toLowerCase().startsWith(prefix.toLowerCase())) {
     return null;
   }
 
@@ -29,186 +29,201 @@ export function parsePrefixCommand(content, prefix) {
   };
 }
 
+// Quotes group words only when they open a word and are closed, so "don't" stays as typed.
 function parseArguments(input) {
-  const args = [];
-  let current = '';
-  let inQuote = false;
-  let quoteChar = '';
-
-  for (let i = 0; i < input.length; i++) {
-    const char = input[i];
-
-    if (inQuote) {
-      if (char === quoteChar) {
-        
-        inQuote = false;
-        args.push(current);
-        current = '';
-      } else {
-        current += char;
-      }
-    } else {
-      if (char === '"' || char === "'") {
-        
-        if (current.trim()) {
-          args.push(current.trim());
-          current = '';
-        }
-        inQuote = true;
-        quoteChar = char;
-      } else if (char === ' ') {
-        
-        if (current.trim()) {
-          args.push(current.trim());
-          current = '';
-        }
-      } else {
-        current += char;
-      }
-    }
-  }
-
-  if (current.trim()) {
-    args.push(current.trim());
-  }
-
-  return args;
+  return [...input.matchAll(/"([^"]*)"(?=\s|$)|'([^']*)'(?=\s|$)|\S+/g)]
+    .map((match) => match[1] ?? match[2] ?? match[0]);
 }
 
-export function mapArgumentsToOptions(args, commandData) {
-  const options = {};
-  let subcommandName = null;
-  let subcommandGroupName = null;
+const TYPE = { SUBCOMMAND: 1, GROUP: 2, STRING: 3, INTEGER: 4, BOOLEAN: 5, USER: 6, CHANNEL: 7, ROLE: 8, NUMBER: 10 };
+const BOOLEANS = { true: true, yes: true, on: true, false: false, no: false, off: false };
+const ID = /^(?:<(?:@[!&]?|#)(\d{17,20})>|(\d{17,20}))$/;
 
+// A subcommand's real name wins over an alias, so "!music stop" is not read as "end".
+function findSubcommand(options, word) {
+  const lower = word?.toLowerCase();
+  if (!lower) return null;
+  return options.find((opt) => opt.name === lower)
+    ?? options.find((opt) => opt.name === resolveSubcommandAlias(lower))
+    ?? null;
+}
+
+// Works out which subcommand was typed and which options follow it.
+function route(cmdData, args) {
+  const all = cmdData.options || [];
+  const subs = all.filter((opt) => opt.type === TYPE.SUBCOMMAND || opt.type === TYPE.GROUP);
+  if (!subs.length) return { group: null, sub: null, defs: all, rest: 0, missing: null };
+
+  const missing = (name, options) => ({ name, type: TYPE.SUBCOMMAND, description: `Available: ${options.map((o) => o.name).join(', ')}` });
+  // A command with a single subcommand does not need it typed.
+  const only = subs.length === 1 && subs[0].type === TYPE.SUBCOMMAND ? subs[0] : null;
+  const first = findSubcommand(subs, args[0]);
+
+  if (first?.type === TYPE.GROUP) {
+    const second = findSubcommand(first.options || [], args[1]);
+    return second
+      ? { group: first.name, sub: second.name, defs: second.options || [], rest: 2, missing: null }
+      : { group: first.name, sub: null, defs: [], rest: 1, missing: missing('subcommand', first.options || []) };
+  }
+  if (first) return { group: null, sub: first.name, defs: first.options || [], rest: 1, missing: null };
+  if (only) return { group: null, sub: only.name, defs: only.options || [], rest: 0, missing: null };
+  return { group: null, sub: null, defs: [], rest: 0, missing: missing('subcommand', subs) };
+}
+
+// Optional extras after a message; the message still takes the rest of the line.
+const SHORT_EXTRAS = ['image', 'button_text'];
+
+// The typed value for an option, or undefined if the word cannot be one.
+function convert(def, word) {
+  if (def.choices?.length) {
+    const lower = word.toLowerCase();
+    return def.choices.find((c) => String(c.value).toLowerCase() === lower || c.name.toLowerCase() === lower || c.name.toLowerCase() === `${lower}s`)?.value;
+  }
+  if (def.type === TYPE.BOOLEAN) return BOOLEANS[word.toLowerCase()];
+  if (def.type === TYPE.INTEGER || def.type === TYPE.NUMBER) {
+    const number = Number(word);
+    if (!Number.isFinite(number) || (def.type === TYPE.INTEGER && !Number.isInteger(number))) return undefined;
+    return number < (def.min_value ?? -Infinity) || number > (def.max_value ?? Infinity) ? undefined : number;
+  }
+  if (def.type === TYPE.USER) return ID.test(word) ? word.match(ID)[0] : undefined;
+  if (def.type === TYPE.CHANNEL || def.type === TYPE.ROLE) {
+    // Required ones may also be given by name; it is looked up before the command runs.
+    return ID.test(word) || def.required ? word : undefined;
+  }
+  return word;
+}
+
+// The text exactly as typed from word `from` to word `to`, keeping line breaks.
+function typedText(content, words, from, to) {
+  if (to - from === 1) return words[from];
+  let cursor = 0;
+  let start = 0;
+  for (let i = 0; i < to; i++) {
+    const at = content?.indexOf(words[i], cursor) ?? -1;
+    if (at < 0) return words.slice(from, to).join(' ');
+    if (i === from) start = /["']/.test(content[at - 1]) ? at - 1 : at;
+    cursor = at + words[i].length;
+    if (/["']/.test(content[cursor])) cursor++;
+  }
+  return content.slice(start, cursor);
+}
+
+function assignOptions(defs, args, offset, content) {
+  const values = {};
+  const invalid = [];
+  let next = offset;
+  let end = args.length;
+  const isQuoted = (index) => content?.includes(`"${args[index]}"`) || content?.includes(`'${args[index]}'`);
+  // The words from..to as values for `later`, in order, or null if they do not all fit.
+  const matchTrailing = (later, from, to) => {
+    const found = {};
+    let slot = 0;
+    for (let i = from; i < to; i++) {
+      let value;
+      while (value === undefined && slot < later.length) {
+        const other = later[slot++];
+        let fits = other.type !== TYPE.CHANNEL && other.type !== TYPE.ROLE ? true : ID.test(args[i]);
+        if (other.name === 'image') fits = /^<?https?:\/\//.test(args[i]);
+        if (other.name === 'button_text') fits = isQuoted(i);
+        value = fits ? convert(other, args[i]) : undefined;
+        if (value !== undefined) found[other.name] = value;
+        else if (other.required) return null;
+      }
+      if (value === undefined) return null;
+    }
+    return later.slice(slot).some((other) => other.required) ? null : found;
+  };
+  const set = (def, value) => {
+    const length = String(value).length;
+    if (def.type === TYPE.STRING && (length < (def.min_length ?? 0) || length > (def.max_length ?? Infinity))) invalid.push(def);
+    else values[def.name] = value;
+  };
+
+  defs.forEach((def, index) => {
+    if (def.name in values || invalid.includes(def) || next >= end) return;
+
+    if (def.type !== TYPE.STRING || def.choices?.length) {
+      const value = convert(def, args[next]);
+      if (value !== undefined) {
+        set(def, value);
+        next++;
+      } else if (def.required) {
+        invalid.push(def);
+        next++;
+      }
+      return;
+    }
+
+    // "!massban @a @b @c reason": take every leading mention as the user list.
+    if (def.name === 'users') {
+      let stop = next;
+      while (stop < end && ID.test(args[stop])) stop++;
+      if (stop > next) {
+        set(def, args.slice(next, stop).join(' '));
+        next = stop;
+        return;
+      }
+    }
+
+    // The last free-text option takes the rest of the message.
+    const later = defs.slice(index + 1);
+    if (later.some((other) => other.type === TYPE.STRING && !SHORT_EXTRAS.includes(other.name))) {
+      set(def, args[next++]);
+      return;
+    }
+
+    // Options after it are read from the end: "!say hello all #news".
+    for (let from = next + 1; later.length && from < end; from++) {
+      const found = matchTrailing(later, from, end);
+      if (found) {
+        Object.assign(values, found);
+        end = from;
+        break;
+      }
+    }
+
+    if (isQuoted(next)) set(def, args[next++]);
+    else {
+      set(def, typedText(content, args, next, end));
+      next = end;
+    }
+  });
+
+  return { values, invalid };
+}
+
+export function mapArgumentsToOptions(args, commandData, content = null) {
   const cmdData = commandData.toJSON ? commandData.toJSON() : commandData;
-  
-  if (!cmdData || !cmdData.options) {
-    
-    return {
-      _positional: args,
-      get: (name) => args[0] || null,
-      getString: (name) => args[0] || null,
-      getUser: (name) => null,
-      getInteger: (name) => parseInt(args[0]) || null,
-      getBoolean: (name) => args[0] === 'true',
-      getSubcommand: () => null,
-      getSubcommandGroup: () => null,
-      validateRequired: () => ({ valid: true, missing: [] })
-    };
-  }
+  const { group, sub, defs, rest, missing: missingSubcommand } = route(cmdData || {}, args);
+  const { values, invalid } = assignOptions(defs, args, rest, content);
 
-  const subcommandGroup = cmdData.options.find((opt) => opt.type === 2);
-  const subcommands = cmdData.options.filter((opt) => opt.type === 1);
-  const hasSubcommands = subcommands.length > 0 && !subcommandGroup;
+  const missing = missingSubcommand
+    ? [missingSubcommand]
+    : defs
+      .filter((def) => invalid.includes(def) || (def.required && !(def.name in values)))
+      .map(({ name, description, type }) => ({ name, description, type }));
 
-  let currentArgs = args;
-  let optionDefs = [];
-
-  logger.debug(
-    `Parsing prefix command: commandName=${cmdData.name}, args=${JSON.stringify(args)}, hasSubcommands=${hasSubcommands}, hasSubcommandGroup=${!!subcommandGroup}, optionsCount=${cmdData.options.length}`,
-  );
-
-  if (subcommandGroup) {
-    if (args.length > 0) {
-      subcommandGroupName = args[0].toLowerCase();
-      const group = subcommandGroup.options?.find((g) => g.name === subcommandGroupName);
-      if (group && args.length > 1) {
-        subcommandName = resolveSubcommandAlias(args[1]);
-        const sub = group.options?.find((s) => s.name === subcommandName);
-        if (sub) {
-          optionDefs = sub.options?.filter((opt) => opt.type !== 1 && opt.type !== 2) || [];
-          currentArgs = args.slice(2);
-        } else {
-          logger.debug(`Subcommand ${subcommandName} not found in group ${subcommandGroupName}`);
-        }
-      } else if (!group) {
-        logger.debug(`Subcommand group ${subcommandGroupName} not found`);
-      }
-    }
-  } else if (hasSubcommands) {
-    if (args.length > 0) {
-      const resolvedSubcommand = resolveSubcommandAlias(args[0]);
-      logger.debug(
-        `Looking for subcommand: ${resolvedSubcommand}, available: ${subcommands.map((s) => s.name).join(', ')}`,
-      );
-      const sub = subcommands.find((s) => s.name === resolvedSubcommand);
-      if (sub) {
-        subcommandName = resolvedSubcommand;
-        optionDefs = sub.options?.filter((opt) => opt.type !== 1 && opt.type !== 2) || [];
-        currentArgs = args.slice(1);
-        logger.debug(`Found subcommand ${subcommandName}, optionDefs: ${optionDefs.length}`);
-      } else {
-        logger.debug(`Subcommand ${resolvedSubcommand} not found`);
-      }
-    }
-  } else {
-    optionDefs = cmdData.options.filter((opt) => opt.type !== 1 && opt.type !== 2);
-  }
-
-  for (let i = 0; i < Math.min(currentArgs.length, optionDefs.length); i++) {
-    const optionDef = optionDefs[i];
-    const value = currentArgs[i];
-    
-    options[optionDef.name] = value;
-  }
-
-  const missing = [];
-  if (subcommandName || (!hasSubcommands && !subcommandGroup)) {
-    for (const opt of optionDefs) {
-      if (opt.required && !options[opt.name]) {
-        missing.push({
-          name: opt.name,
-          description: opt.description,
-          type: opt.type,
-        });
-      }
-    }
-  }
-
-  if ((hasSubcommands || subcommandGroup) && !subcommandName && !subcommandGroupName) {
-    const availableSubcommands = hasSubcommands
-      ? subcommands.map((s) => s.name).join(',') || 'none'
-      : subcommandGroup?.options?.map((g) => g.name).join(',') || 'none';
-    missing.push({
-      name: subcommandGroup ? 'subcommand group' : 'subcommand',
-      description: `Available: ${availableSubcommands}`,
-      type: 1,
-    });
-  } else if (hasSubcommands && args.length > 0 && !subcommandName) {
-    missing.push({
-      name: 'subcommand',
-      description: `Available: ${subcommands.map((s) => s.name).join(', ')}`,
-      type: 1,
-    });
-  } else if (subcommandGroup && subcommandGroupName && !subcommandName) {
-    const group = subcommandGroup.options?.find((g) => g.name === subcommandGroupName);
-    const availableSubcommands = group?.options?.map((s) => s.name).join(',') || 'none';
-    missing.push({
-      name: 'subcommand',
-      description: `Available: ${availableSubcommands}`,
-      type: 1,
-    });
-  }
-
+  const get = (name) => values[name] ?? null;
   return {
-    ...options,
-    _positional: args,
-    get: (name) => options[name] || null,
-    getString: (name) => options[name] || null,
-    getUser: (name) => options[name] || null,
-    getMember: (name) => options[name] || null,
-    getChannel: (name) => options[name] || null,
-    getRole: (name) => options[name] || null,
-    getInteger: (name) => options[name] ? parseInt(options[name]) : null,
-    getBoolean: (name) => options[name] === 'true',
-    getSubcommand: () => subcommandName,
-    getSubcommandGroup: () => subcommandGroupName,
+    values,
+    defs,
+    get,
+    getString: get,
+    getInteger: get,
+    getNumber: get,
+    getBoolean: get,
+    getUser: get,
+    getMember: get,
+    getChannel: get,
+    getRole: get,
+    getSubcommand: () => sub,
+    getSubcommandGroup: () => group,
     validateRequired: () => ({
       valid: missing.length === 0,
       missing,
-      subcommandName,
-      subcommandGroupName,
-      optionDefs
-    })
+      subcommandName: sub,
+      subcommandGroupName: group,
+      optionDefs: defs,
+    }),
   };
 }
