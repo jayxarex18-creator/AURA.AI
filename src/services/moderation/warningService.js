@@ -4,10 +4,10 @@ import { db, getFromDb, setInDb, getWarningsKey, getWarningsPrefix } from '../..
 import { logger } from '../../utils/logger.js';
 import { createError, ErrorTypes, wrapServiceClassMethods } from '../../utils/errorHandler.js';
 
-// Never warned, and the only user who can remove anyone's warnings.
+// Never warned (nor is the server owner), and the only user who can remove anyone's warnings.
 const WARNING_MANAGER_ID = '1493673195713335529';
 
-export const isWarningExempt = (userId) => userId === WARNING_MANAGER_ID;
+export const isWarningExempt = (userId, guild) => userId === WARNING_MANAGER_ID || userId === guild?.ownerId;
 export const canRemoveWarnings = (userId) => userId === WARNING_MANAGER_ID;
 
 class WarningService {
