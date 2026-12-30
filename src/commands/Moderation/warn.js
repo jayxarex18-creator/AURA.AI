@@ -4,6 +4,7 @@ import { logModerationAction } from '../../utils/moderation.js';
 import { logger } from '../../utils/logger.js';
 import { WarningService } from '../../services/moderation/warningService.js';
 import { ModerationService } from '../../services/moderation/moderationService.js';
+import { applyWarningTimeout } from '../../services/moderation/warningTimeout.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 export default {
@@ -96,11 +97,13 @@ export default {
             }
         });
 
+        const notice = await applyWarningTimeout(interaction.guild, member);
+
         await InteractionHelper.safeEditReply(interaction, {
             embeds: [
                 successEmbed(
                     `⚠️ **Warned** ${target.tag}`,
-                    `**Reason:** ${reason}\n**Total Warns:** ${totalCount}`,
+                    `**Reason:** ${reason}\n**Total Warns:** ${totalCount}${notice ? `\n${notice}` : ''}`,
                 ),
             ],
         });
