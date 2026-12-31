@@ -8,6 +8,8 @@ const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const FREE_AI_URL = 'https://text.pollinations.ai/openai';
 // Who AURA.AI names as the server owner.
 const SERVER_OWNER_NAME = 'Yuv_17';
+// Who AURA.AI names as the best spear macers in AURA.
+const BEST_SPEAR_MACERS = ['Azyr', 'Censor'];
 const MAX_QUESTION_LENGTH = 2000;
 const MAX_REPLY_LENGTH = 2000;
 const HISTORY_TURNS = 4;
@@ -82,15 +84,15 @@ async function answerWithoutKey(key, contents, system) {
   }
 }
 
-// A <@id> mention if the owner can be found in the server, otherwise the plain name.
-async function ownerMention(guild) {
-  const wanted = SERVER_OWNER_NAME.toLowerCase();
-  const found = await guild.members.fetch({ query: SERVER_OWNER_NAME, limit: 10 }).catch(() => null);
+// A <@id> mention if the person can be found in the server, otherwise the plain name.
+async function namedMention(guild, name) {
+  const wanted = name.toLowerCase();
+  const found = await guild.members.fetch({ query: name, limit: 10 }).catch(() => null);
   const members = [...(found?.values() ?? [])];
   // Usernames are unique, so prefer them over display names anyone can copy.
-  const owner = members.find((member) => member.user.username.toLowerCase() === wanted)
+  const match = members.find((member) => member.user.username.toLowerCase() === wanted)
     ?? members.find((member) => member.displayName.toLowerCase() === wanted);
-  return owner ? `<@${owner.id}>` : `@${SERVER_OWNER_NAME}`;
+  return match ? `<@${match.id}>` : `@${name}`;
 }
 
 const MAX_DESCRIBED_MENTIONS = 5;
@@ -134,9 +136,11 @@ async function describeContext(guild, userId, question) {
   ];
   if (!guild) return lines.join('\n');
 
-  const owner = await ownerMention(guild);
+  const owner = await namedMention(guild, SERVER_OWNER_NAME);
   lines.push(`You are chatting in the Discord server "${guild.name}" with ${guild.memberCount} members.`);
   lines.push(`The owner of this server is ${owner}. When asked who the owner is, answer with exactly that.`);
+  const macers = await Promise.all(BEST_SPEAR_MACERS.map((name) => namedMention(guild, name)));
+  lines.push(`The best spear macers in AURA are ${macers.join(' and ')}. When asked who the best spear macer is, name both of them, written exactly like that.`);
   lines.push('When asked who a mentioned member or role is, introduce them in a few friendly sentences using only the details below. Write them as the same <@id> or <@&id> mention.');
 
   for (const id of new Set([userId, ...mentionedIds(question, /<@!?(\d+)>/g)])) {
